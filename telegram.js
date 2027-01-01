@@ -1,0 +1,1 @@
+// Legacy entry retained only to avoid breaking old local references.\n// The unified Worker entry point is src/index.js.\nexport { default } from './src/index.js';\n

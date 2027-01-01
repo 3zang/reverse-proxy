@@ -1,0 +1,2 @@
+# Copy to .dev.vars for local development.
+ROUTE_MAP='{"docker.bilin.eu.org":"docker","tg.bilin.eu.org":"telegram","git.bilin.eu.org":"github"}'
