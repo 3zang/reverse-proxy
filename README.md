@@ -1,14 +1,25 @@
 # Reverse Proxy Worker
 
-将 Docker Hub、Telegram Bot API、GitHub 三个反向代理整合为一个 Cloudflare Worker。Worker 根据请求的 `Host`，把流量分发给对应服务；域名映射完全来自 Cloudflare 运行时变量或 Secret，不在代码中写死。
+将 Docker Hub、Telegram Bot API、GitHub 三个反向代理整合为一个 Cloudflare Worker。Worker 根据请求的 `Host`，把流量分发给对应服务。
+
+域名映射不使用 JSON map，也不放在一个 Secret 中，而是每个服务对应一个明文运行时变量：
+
+```text
+DOCKER_HOSTS=docker.bilin.eu.org
+TELEGRAM_HOSTS=tg.bilin.eu.org
+GITHUB_HOSTS=git.bilin.eu.org
+```
+
+变量可以在 Cloudflare Worker 的 **Settings → Variables and Secrets** 中以明文变量配置。项目在 `wrangler.toml` 中启用了 `keep_vars = true`，因此通过 Git 拉取仓库重新部署时不会删除这些运行时变量。
 
 ## 目录结构
 
 ```text
 src/
-  index.js                 # Worker 入口与 Host 路由
-  routes.js                # 运行时路由配置解析
+  index.js                 # Worker 入口与请求分发
+  routes.js                # 读取每个服务对应的明文域名变量
   services/
+    registry.js            # 服务注册表：服务名、变量名、处理器
     docker.js              # Docker Registry / Docker Hub 代理
     docker-page.js         # Docker 首页（自动使用当前访问域名）
     github.js              # GitHub 文件 / Release 代理
@@ -17,37 +28,50 @@ test/index.test.js         # 本地测试
 wrangler.toml              # Cloudflare Worker 配置
 ```
 
-## 运行时路由配置
+## 运行时变量
 
-推荐使用 Secret `ROUTE_MAP`，值为 JSON 对象，键是域名，值是服务名：
-
-```json
-{
-  "docker.bilin.eu.org": "docker",
-  "tg.bilin.eu.org": "telegram",
-  "git.bilin.eu.org": "github"
-}
-```
-
-服务名只能是：
-
-- `docker`
-- `telegram`
-- `github`
-
-也可以使用三个普通变量或 Secret，值为逗号分隔的域名列表：
+每个服务一个变量，变量值为域名。需要绑定多个域名时，用逗号或空白分隔：
 
 ```text
-DOCKER_HOSTS=docker.bilin.eu.org
+DOCKER_HOSTS=docker.bilin.eu.org,docker2.bilin.eu.org
 TELEGRAM_HOSTS=tg.bilin.eu.org
 GITHUB_HOSTS=git.bilin.eu.org
 ```
 
-`ROUTE_MAP` 中的映射会覆盖同一域名的 `*_HOSTS` 映射。修改 `ROUTE_MAP` 后不需要改代码；如果使用 Secret，重新设置 Secret 即可让新映射生效。
+当前三个服务对应的变量：
 
-### 可选上游配置
+| 服务 | 明文变量 | 当前值 |
+| --- | --- | --- |
+| Docker | `DOCKER_HOSTS` | `docker.bilin.eu.org` |
+| Telegram | `TELEGRAM_HOSTS` | `tg.bilin.eu.org` |
+| GitHub | `GITHUB_HOSTS` | `git.bilin.eu.org` |
 
-以下变量均可省略，默认值保持原三个 Worker 的行为：
+同一个域名不能同时分配给两个服务，否则 Worker 会返回配置错误。
+
+### 修改域名
+
+在 Cloudflare Worker 的 **Settings → Variables and Secrets** 中修改对应变量即可，不需要改代码，也不需要重新部署。
+
+例如把 Docker 域名改成 `docker.example.com`：
+
+```text
+DOCKER_HOSTS=docker.example.com
+```
+
+然后在 Worker 的 **Settings → Domains & Routes** 中给 `reverse-proxy` 添加新的 Custom Domain。
+
+### 新增服务
+
+后续增加第四个服务时，每个服务仍然只增加一个变量，不引入 map：
+
+1. 在 `src/services/` 中新增服务处理器；
+2. 在 `src/services/registry.js` 中注册服务名、变量名和处理器，例如 `SEARCH_HOSTS`；
+3. 在 Cloudflare Worker 的 **Settings → Variables and Secrets** 中新增明文变量 `SEARCH_HOSTS`；
+4. 给 `reverse-proxy` 添加该服务对应的 Custom Domain。
+
+## 可选上游配置
+
+以下变量均可省略，默认值保持原三个 Worker 的行为。它们也都是明文运行时变量：
 
 ```text
 DOCKER_UPSTREAM=https://registry-1.docker.io
@@ -62,18 +86,20 @@ GITHUB_WHITELIST=
 ## 通过 Git 仓库部署到 Cloudflare
 
 1. 将本仓库推送到 GitHub。
-2. 打开 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Import a repository**，选择本仓库。
-3. 配置：
-   - Worker 名称：`reverse-proxy`
-   - Build command：`npm install`（如果构建环境已自动安装依赖，可留空）
+2. 在 Cloudflare Dashboard 打开 **Workers & Pages → reverse-proxy → Settings → Builds**；
+3. 连接 GitHub，选择仓库 `3zang/reverse-proxy` 和分支 `main`；
+4. 配置：
+   - Build command：`npm install`
    - Deploy command：`npx wrangler deploy`
-4. 在 Worker 的 **Settings → Variables and Secrets** 中添加 Secret：
+5. 确认 Worker 的 **Settings → Variables and Secrets** 中已有三个明文变量：
 
    ```text
-   ROUTE_MAP={"docker.bilin.eu.org":"docker","tg.bilin.eu.org":"telegram","git.bilin.eu.org":"github"}
+   DOCKER_HOSTS=docker.bilin.eu.org
+   TELEGRAM_HOSTS=tg.bilin.eu.org
+   GITHUB_HOSTS=git.bilin.eu.org
    ```
 
-5. 在 **Settings → Domains & Routes** 中给同一个 Worker 添加三个 Custom Domain：
+6. 在 **Settings → Domains & Routes** 中给 `reverse-proxy` 添加三个 Custom Domain：
 
    ```text
    docker.bilin.eu.org
@@ -81,10 +107,7 @@ GITHUB_WHITELIST=
    git.bilin.eu.org
    ```
 
-   如果这些域名还挂在旧的三个 Worker 上，需要先从旧 Worker 移除，再添加到 `reverse-proxy`。域名映射不写在 `wrangler.toml` 中，因此以后更换域名只需：
-
-   - 在 Cloudflare 中给 `reverse-proxy` 添加新的 Custom Domain；
-   - 更新 `ROUTE_MAP` Secret（或 `*_HOSTS` 变量）。
+因为 `wrangler.toml` 中设置了 `keep_vars = true`，Cloudflare 从 Git 拉取仓库部署时会保留这些明文变量。
 
 ## 本地开发
 
@@ -95,10 +118,12 @@ npm test
 npm run dev
 ```
 
-也可以直接通过 Wrangler 设置 Secret：
+`.dev.vars.example` 中的本地变量示例：
 
-```bash
-npx wrangler secret put ROUTE_MAP
+```text
+DOCKER_HOSTS=docker.localhost
+TELEGRAM_HOSTS=tg.localhost
+GITHUB_HOSTS=git.localhost
 ```
 
 ## 验证方式
@@ -123,5 +148,5 @@ curl -I https://git.bilin.eu.org/https://github.com/user/repo/archive/refs/heads
 ## 安全提示
 
 - 不要把 Cloudflare API Token、Telegram Bot Token 或 GitHub Token 写入仓库。
-- 生产环境建议把 `ROUTE_MAP` 存为 Cloudflare Secret。
-- 如需限制 GitHub 代理范围，可设置 `GITHUB_WHITELIST`，例如 `GITHUB_WHITELIST=/your-user/`。
+- 域名映射本身不是密钥，按本项目的约定使用明文运行时变量。
+- 如需限制 GitHub 代理范围，可新增明文变量 `GITHUB_WHITELIST`，例如 `/your-user/`。

@@ -1,4 +1,6 @@
-const SUPPORTED_SERVICES = new Set(['docker', 'telegram', 'github']);
+import { SERVICES } from './services/registry.js';
+
+export const SUPPORTED_SERVICES = new Set(Object.keys(SERVICES));
 
 export class RouteConfigError extends Error {
   constructor(message, code = 'INVALID_ROUTE_CONFIG') {
@@ -28,16 +30,23 @@ function normalizeHost(value) {
   return host.replace(/\.$/, '');
 }
 
-function addHost(routes, rawHost, rawService) {
+function addHost(routes, rawHost, service) {
   const host = normalizeHost(rawHost);
-  const service = typeof rawService === 'string' ? rawService.trim().toLowerCase() : '';
 
   if (!host) return;
 
   if (!SUPPORTED_SERVICES.has(service)) {
     throw new RouteConfigError(
-      `Unsupported service "${rawService}" for host "${rawHost}". Use docker, telegram, or github.`,
+      `Unsupported service "${service}". Use one of: ${[...SUPPORTED_SERVICES].join(', ')}.`,
       'UNSUPPORTED_SERVICE'
+    );
+  }
+
+  const existing = routes.get(host);
+  if (existing && existing !== service) {
+    throw new RouteConfigError(
+      `Host "${host}" is configured for both "${existing}" and "${service}".`,
+      'DUPLICATE_HOST'
     );
   }
 
@@ -45,62 +54,30 @@ function addHost(routes, rawHost, rawService) {
 }
 
 function parseHostList(value) {
-  if (Array.isArray(value)) return value;
   if (typeof value !== 'string') return [];
 
-  const trimmed = value.trim();
-  if (!trimmed) return [];
-
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return parsed;
-    } catch {
-      // Fall through to comma-separated parsing.
-    }
-  }
-
-  return trimmed.split(/[\s,]+/).filter(Boolean);
+  return value
+    .split(/[\s,]+/)
+    .map((host) => host.trim())
+    .filter(Boolean);
 }
 
 /**
- * Parse route configuration from Worker variables or secrets.
+ * Parse route configuration from one plaintext variable per service.
  *
- * Supported formats:
- *   ROUTE_MAP={"docker.example.com":"docker","tg.example.com":"telegram"}
- *   DOCKER_HOSTS=docker.example.com,docker2.example.com
+ * Examples:
+ *   DOCKER_HOSTS=docker.example.com
  *   TELEGRAM_HOSTS=tg.example.com
  *   GITHUB_HOSTS=git.example.com
+ *
+ * A variable can contain multiple comma-separated hostnames. New services are
+ * added through the service registry and their own host variable.
  */
 export function parseRoutes(env = {}) {
   const routes = new Map();
 
-  for (const [variableName, service] of [
-    ['DOCKER_HOSTS', 'docker'],
-    ['TELEGRAM_HOSTS', 'telegram'],
-    ['GITHUB_HOSTS', 'github'],
-  ]) {
-    for (const host of parseHostList(env[variableName])) {
-      addHost(routes, host, service);
-    }
-  }
-
-  if (env.ROUTE_MAP !== undefined && env.ROUTE_MAP !== null && env.ROUTE_MAP !== '') {
-    let routeMap = env.ROUTE_MAP;
-
-    if (typeof routeMap === 'string') {
-      try {
-        routeMap = JSON.parse(routeMap);
-      } catch {
-        throw new RouteConfigError('ROUTE_MAP must be valid JSON.', 'INVALID_ROUTE_MAP');
-      }
-    }
-
-    if (!routeMap || typeof routeMap !== 'object' || Array.isArray(routeMap)) {
-      throw new RouteConfigError('ROUTE_MAP must be a JSON object mapping hostnames to services.', 'INVALID_ROUTE_MAP');
-    }
-
-    for (const [host, service] of Object.entries(routeMap)) {
+  for (const [service, config] of Object.entries(SERVICES)) {
+    for (const host of parseHostList(env[config.envVar])) {
       addHost(routes, host, service);
     }
   }
@@ -113,7 +90,7 @@ export function resolveService(hostname, env = {}) {
 
   if (!routes.size) {
     throw new RouteConfigError(
-      'No routes configured. Set ROUTE_MAP or DOCKER_HOSTS / TELEGRAM_HOSTS / GITHUB_HOSTS.',
+      'No routes configured. Set one or more service variables, for example DOCKER_HOSTS=docker.example.com.',
       'MISSING_ROUTE_CONFIG'
     );
   }
@@ -130,5 +107,3 @@ export function resolveService(hostname, env = {}) {
 export function getConfiguredRoutes(env = {}) {
   return parseRoutes(env);
 }
-
-export { SUPPORTED_SERVICES };

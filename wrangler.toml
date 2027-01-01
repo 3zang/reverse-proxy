@@ -2,3 +2,7 @@ name = "reverse-proxy"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
+
+# Keep plaintext runtime variables configured in the Cloudflare dashboard when
+# deploying through Git or Wrangler.
+keep_vars = true

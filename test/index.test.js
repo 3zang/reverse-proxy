@@ -6,11 +6,11 @@ import { parseRoutes, resolveService, RouteConfigError } from '../src/routes.js'
 
 const originalFetch = globalThis.fetch;
 
-const routeMap = JSON.stringify({
-  'docker.example.com': 'docker',
-  'tg.example.com': 'telegram',
-  'git.example.com': 'github',
-});
+const serviceVars = {
+  DOCKER_HOSTS: 'docker.example.com',
+  TELEGRAM_HOSTS: 'tg.example.com',
+  GITHUB_HOSTS: 'git.example.com',
+};
 
 function withFetch(t, implementation) {
   globalThis.fetch = implementation;
@@ -19,8 +19,8 @@ function withFetch(t, implementation) {
   });
 }
 
-test('ROUTE_MAP maps hosts to services and normalizes hostnames', () => {
-  const env = { ROUTE_MAP: routeMap };
+test('per-service plaintext variables map hosts to services and normalize hostnames', () => {
+  const env = serviceVars;
   const routes = parseRoutes(env);
 
   assert.equal(routes.get('docker.example.com'), 'docker');
@@ -49,14 +49,22 @@ test('missing route configuration is reported as a configuration error', () => {
   );
 });
 
-test('invalid route map is rejected', () => {
+test('a host cannot be assigned to two services', () => {
   assert.throws(
-    () => parseRoutes({ ROUTE_MAP: 'not-json' }),
-    (error) => error instanceof RouteConfigError && error.code === 'INVALID_ROUTE_MAP'
+    () => parseRoutes({
+      DOCKER_HOSTS: 'shared.example.com',
+      TELEGRAM_HOSTS: 'shared.example.com',
+    }),
+    (error) => error instanceof RouteConfigError && error.code === 'DUPLICATE_HOST'
   );
+});
+
+test('ROUTE_MAP is not used for routing', () => {
   assert.throws(
-    () => parseRoutes({ ROUTE_MAP: JSON.stringify({ 'docker.example.com': 'unknown' }) }),
-    (error) => error instanceof RouteConfigError && error.code === 'UNSUPPORTED_SERVICE'
+    () => resolveService('docker.example.com', {
+      ROUTE_MAP: JSON.stringify({ 'docker.example.com': 'docker' }),
+    }),
+    (error) => error instanceof RouteConfigError && error.code === 'MISSING_ROUTE_CONFIG'
   );
 });
 
@@ -68,7 +76,7 @@ test('requests without route configuration return 503', async () => {
 test('unknown hosts return 404', async () => {
   const response = await handleRequest(
     new Request('https://unknown.example.com/'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
   assert.equal(response.status, 404);
 });
@@ -76,7 +84,7 @@ test('unknown hosts return 404', async () => {
 test('Docker root page uses the request host instead of a hard-coded domain', async () => {
   const response = await handleRequest(
     new Request('https://mirror.example.com/'),
-    { ROUTE_MAP: JSON.stringify({ 'mirror.example.com': 'docker' }) }
+    { DOCKER_HOSTS: 'mirror.example.com' }
   );
   const body = await response.text();
 
@@ -98,7 +106,7 @@ test('Docker registry root returns a mirror auth challenge', async (t) => {
 
   const response = await handleRequest(
     new Request('https://docker.example.com/v2/'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 401);
@@ -127,7 +135,7 @@ test('Docker auth endpoint requests a library-scoped token for the short image n
 
   const response = await handleRequest(
     new Request('https://docker.example.com/v2/auth?scope=repository%3A_%2Fhello-world%3Apull&account=test'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 200);
@@ -144,7 +152,7 @@ test('Docker auth endpoint requests a library-scoped token for the short image n
 test('Docker short image paths redirect to the library namespace', async () => {
   const response = await handleRequest(
     new Request('https://docker.example.com/v2/_/hello-world/manifests/latest'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 301);
@@ -170,7 +178,7 @@ test('Docker Hub blob redirects are fetched inside the Worker', async (t) => {
 
   const response = await handleRequest(
     new Request('https://docker.example.com/v2/library/hello-world/blobs/sha256:abc'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 200);
@@ -184,7 +192,7 @@ test('Docker Hub blob redirects are fetched inside the Worker', async (t) => {
 test('Telegram route rejects paths outside the whitelist', async () => {
   const response = await handleRequest(
     new Request('https://tg.example.com/'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 401);
@@ -203,7 +211,7 @@ test('Telegram route forwards allowed requests to api.telegram.org', async (t) =
       headers: { 'x-test': 'value', host: 'tg.example.com' },
       body: 'payload',
     }),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 200);
@@ -216,7 +224,7 @@ test('Telegram route forwards allowed requests to api.telegram.org', async (t) =
 test('GitHub route redirects ?q= queries to the configured host', async () => {
   const response = await handleRequest(
     new Request('https://git.example.com/?q=https://github.com/user/repo/archive/main.zip'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 301);
@@ -241,7 +249,7 @@ test('GitHub route proxies release files and removes CSP headers', async (t) => 
 
   const response = await handleRequest(
     new Request('https://git.example.com/https://github.com/user/repo/releases/download/v1/app.zip'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 200);
@@ -260,14 +268,14 @@ test('GitHub blob paths use raw URLs by default and jsDelivr when enabled', asyn
 
   const rawResponse = await handleRequest(
     new Request('https://git.example.com/https://github.com/user/repo/blob/main/README.md'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
   assert.equal(rawResponse.status, 200);
   assert.equal(calls[0], 'https://github.com/user/repo/raw/main/README.md');
 
   const redirectResponse = await handleRequest(
     new Request('https://git.example.com/https://github.com/user/repo/blob/main/README.md'),
-    { ROUTE_MAP: routeMap, GITHUB_JSDELIVR: '1' }
+    { ...serviceVars, GITHUB_JSDELIVR: '1' }
   );
   assert.equal(redirectResponse.status, 302);
   assert.equal(
@@ -284,7 +292,7 @@ test('GitHub route rewrites GitHub redirects back through the proxy', async (t) 
 
   const response = await handleRequest(
     new Request('https://git.example.com/https://github.com/user/repo/releases/download/v1/app.zip'),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 302);
@@ -300,7 +308,7 @@ test('GitHub CORS preflight is handled locally', async () => {
       method: 'OPTIONS',
       headers: { 'access-control-request-headers': 'range' },
     }),
-    { ROUTE_MAP: routeMap }
+    serviceVars
   );
 
   assert.equal(response.status, 204);
@@ -309,11 +317,9 @@ test('GitHub CORS preflight is handled locally', async () => {
 
 test('domain mapping can change at runtime without code changes', async () => {
   const env = {
-    ROUTE_MAP: JSON.stringify({
-      'new-docker.example.net': 'docker',
-      'new-tg.example.net': 'telegram',
-      'new-git.example.net': 'github',
-    }),
+    DOCKER_HOSTS: 'new-docker.example.net',
+    TELEGRAM_HOSTS: 'new-tg.example.net',
+    GITHUB_HOSTS: 'new-git.example.net',
   };
 
   const response = await handleRequest(

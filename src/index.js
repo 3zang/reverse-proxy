@@ -1,13 +1,5 @@
 import { getConfiguredRoutes, resolveService, RouteConfigError } from './routes.js';
-import { handleDocker } from './services/docker.js';
-import { handleGithub } from './services/github.js';
-import { handleTelegram } from './services/telegram.js';
-
-const HANDLERS = {
-  docker: handleDocker,
-  telegram: handleTelegram,
-  github: handleGithub,
-};
+import { SERVICES } from './services/registry.js';
 
 function textResponse(message, status) {
   return new Response(message, {
@@ -36,8 +28,13 @@ export async function handleRequest(request, env = {}) {
     return textResponse(`No service is configured for host "${url.hostname}".`, 404);
   }
 
+  const handler = SERVICES[service]?.handler;
+  if (!handler) {
+    return textResponse(`No handler is registered for service "${service}".`, 500);
+  }
+
   try {
-    return await HANDLERS[service](request, env);
+    return await handler(request, env);
   } catch (error) {
     console.error(`[${service}] request failed`, error);
     return textResponse(`Upstream request failed for service "${service}".`, 502);
