@@ -10,6 +10,7 @@ const serviceVars = {
   DOCKER_HOSTS: 'docker.example.com',
   TELEGRAM_HOSTS: 'tg.example.com',
   GITHUB_HOSTS: 'git.example.com',
+  FISH_HOSTS: 'fish.example.com,audio.example.com',
 };
 
 function withFetch(t, implementation) {
@@ -26,6 +27,8 @@ test('per-service plaintext variables map hosts to services and normalize hostna
   assert.equal(routes.get('docker.example.com'), 'docker');
   assert.equal(routes.get('tg.example.com'), 'telegram');
   assert.equal(routes.get('git.example.com'), 'github');
+  assert.equal(routes.get('fish.example.com'), 'fish');
+  assert.equal(routes.get('audio.example.com'), 'fish');
   assert.equal(resolveService('DOCKER.EXAMPLE.COM.', env), 'docker');
 });
 
@@ -34,12 +37,15 @@ test('per-service host variables support multiple comma-separated hosts', () => 
     DOCKER_HOSTS: 'docker-a.example.com, docker-b.example.com',
     TELEGRAM_HOSTS: 'tg.example.com',
     GITHUB_HOSTS: 'git.example.com',
+    FISH_HOSTS: 'fish.example.com,audio.example.com',
   };
 
   assert.equal(resolveService('docker-a.example.com', env), 'docker');
   assert.equal(resolveService('docker-b.example.com', env), 'docker');
   assert.equal(resolveService('tg.example.com', env), 'telegram');
   assert.equal(resolveService('git.example.com', env), 'github');
+  assert.equal(resolveService('fish.example.com', env), 'fish');
+  assert.equal(resolveService('audio.example.com', env), 'fish');
 });
 
 test('missing route configuration is reported as a configuration error', () => {
@@ -329,4 +335,39 @@ test('domain mapping can change at runtime without code changes', async () => {
 
   assert.equal(response.status, 200);
   assert.match(await response.text(), /new-docker\.example\.net/);
+});
+
+test('Fish route forwards requests to api.fish.audio', async (t) => {
+  let captured;
+  withFetch(t, async (url, init) => {
+    captured = {
+      url,
+      init,
+      body: init.body ? await new Response(init.body).text() : null,
+    };
+    return new Response('fish-ok', { status: 200 });
+  });
+
+  const response = await handleRequest(
+    new Request('https://audio.example.com/v1/tts?format=mp3', {
+      method: 'POST',
+      headers: {
+        host: 'audio.example.com',
+        'content-type': 'application/json',
+        'x-test': 'value',
+      },
+      body: '{"text":"hello"}',
+    }),
+    serviceVars
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'fish-ok');
+  assert.equal(captured.url, 'https://api.fish.audio/v1/tts?format=mp3');
+  assert.equal(captured.init.method, 'POST');
+  assert.equal(captured.init.redirect, 'follow');
+  assert.equal(captured.init.headers.get('host'), 'api.fish.audio');
+  assert.equal(captured.init.headers.get('content-type'), 'application/json');
+  assert.equal(captured.init.headers.get('x-test'), 'value');
+  assert.equal(captured.body, '{"text":"hello"}');
 });

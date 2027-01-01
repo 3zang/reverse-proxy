@@ -1,6 +1,6 @@
 # Reverse Proxy Worker
 
-将 Docker Hub、Telegram Bot API、GitHub 三个反向代理整合为一个 Cloudflare Worker。Worker 根据请求的 `Host`，把流量分发给对应服务。
+将 Docker Hub、Telegram Bot API、GitHub、Fish Audio 四个反向代理整合为一个 Cloudflare Worker。Worker 根据请求的 `Host`，把流量分发给对应服务。
 
 域名映射不使用 JSON map，也不放在一个 Secret 中，而是每个服务对应一个明文运行时变量：
 
@@ -8,6 +8,7 @@
 DOCKER_HOSTS=docker.bilin.eu.org
 TELEGRAM_HOSTS=tg.bilin.eu.org
 GITHUB_HOSTS=git.bilin.eu.org
+FISH_HOSTS=fish.bilin.eu.org,audio.oaife.com
 ```
 
 变量可以在 Cloudflare Worker 的 **Settings → Variables and Secrets** 中以明文变量配置。项目在 `wrangler.toml` 中启用了 `keep_vars = true`，因此通过 Git 拉取仓库重新部署时不会删除这些运行时变量。
@@ -23,6 +24,7 @@ src/
     docker.js              # Docker Registry / Docker Hub 代理
     docker-page.js         # Docker 首页（自动使用当前访问域名）
     github.js              # GitHub 文件 / Release 代理
+    fish.js                # Fish Audio API 代理
     telegram.js            # Telegram Bot API 代理
 test/index.test.js         # 本地测试
 wrangler.toml              # Cloudflare Worker 配置
@@ -36,15 +38,17 @@ wrangler.toml              # Cloudflare Worker 配置
 DOCKER_HOSTS=docker.bilin.eu.org,docker2.bilin.eu.org
 TELEGRAM_HOSTS=tg.bilin.eu.org
 GITHUB_HOSTS=git.bilin.eu.org
+FISH_HOSTS=fish.bilin.eu.org,audio.oaife.com
 ```
 
-当前三个服务对应的变量：
+当前四个服务对应的变量：
 
 | 服务 | 明文变量 | 当前值 |
 | --- | --- | --- |
 | Docker | `DOCKER_HOSTS` | `docker.bilin.eu.org` |
 | Telegram | `TELEGRAM_HOSTS` | `tg.bilin.eu.org` |
 | GitHub | `GITHUB_HOSTS` | `git.bilin.eu.org` |
+| Fish Audio | `FISH_HOSTS` | `fish.bilin.eu.org,audio.oaife.com` |
 
 同一个域名不能同时分配给两个服务，否则 Worker 会返回配置错误。
 
@@ -62,7 +66,7 @@ DOCKER_HOSTS=docker.example.com
 
 ### 新增服务
 
-后续增加第四个服务时，每个服务仍然只增加一个变量，不引入 map：
+后续增加第五个服务时，每个服务仍然只增加一个变量，不引入 map：
 
 1. 在 `src/services/` 中新增服务处理器；
 2. 在 `src/services/registry.js` 中注册服务名、变量名和处理器，例如 `SEARCH_HOSTS`；
@@ -71,7 +75,7 @@ DOCKER_HOSTS=docker.example.com
 
 ## 可选上游配置
 
-以下变量均可省略，默认值保持原三个 Worker 的行为。它们也都是明文运行时变量：
+以下变量均可省略，默认值保持各服务原有行为。它们也都是明文运行时变量：
 
 ```text
 DOCKER_UPSTREAM=https://registry-1.docker.io
@@ -91,20 +95,23 @@ GITHUB_WHITELIST=
 4. 配置：
    - Build command：`npm install`
    - Deploy command：`npx wrangler deploy`
-5. 确认 Worker 的 **Settings → Variables and Secrets** 中已有三个明文变量：
+5. 确认 Worker 的 **Settings → Variables and Secrets** 中已有四个明文变量：
 
    ```text
    DOCKER_HOSTS=docker.bilin.eu.org
    TELEGRAM_HOSTS=tg.bilin.eu.org
    GITHUB_HOSTS=git.bilin.eu.org
+   FISH_HOSTS=fish.bilin.eu.org,audio.oaife.com
    ```
 
-6. 在 **Settings → Domains & Routes** 中给 `reverse-proxy` 添加三个 Custom Domain：
+6. 在 **Settings → Domains & Routes** 中给 `reverse-proxy` 添加五个 Custom Domain：
 
    ```text
    docker.bilin.eu.org
    tg.bilin.eu.org
    git.bilin.eu.org
+   fish.bilin.eu.org
+   audio.oaife.com
    ```
 
 因为 `wrangler.toml` 中设置了 `keep_vars = true`，Cloudflare 从 Git 拉取仓库部署时会保留这些明文变量。
@@ -124,6 +131,7 @@ npm run dev
 DOCKER_HOSTS=docker.localhost
 TELEGRAM_HOSTS=tg.localhost
 GITHUB_HOSTS=git.localhost
+FISH_HOSTS=fish.localhost,audio.localhost
 ```
 
 ## 验证方式
@@ -143,6 +151,10 @@ curl https://tg.bilin.eu.org/bot<BOT_TOKEN>/getMe
 
 # GitHub Release / Archive 代理
 curl -I https://git.bilin.eu.org/https://github.com/user/repo/archive/refs/heads/main.zip
+
+# Fish Audio 代理（路径和查询参数会原样转发到 api.fish.audio）
+curl -I https://fish.bilin.eu.org/
+curl -I https://audio.oaife.com/
 ```
 
 ## 安全提示

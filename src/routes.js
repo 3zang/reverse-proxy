@@ -69,6 +69,7 @@ function parseHostList(value) {
  *   DOCKER_HOSTS=docker.example.com
  *   TELEGRAM_HOSTS=tg.example.com
  *   GITHUB_HOSTS=git.example.com
+ *   FISH_HOSTS=fish.example.com,audio.example.com
  *
  * A variable can contain multiple comma-separated hostnames. New services are
  * added through the service registry and their own host variable.

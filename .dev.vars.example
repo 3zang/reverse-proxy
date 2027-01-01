@@ -2,3 +2,4 @@
 DOCKER_HOSTS=docker.localhost
 TELEGRAM_HOSTS=tg.localhost
 GITHUB_HOSTS=git.localhost
+FISH_HOSTS=fish.localhost,audio.localhost

@@ -1,4 +1,5 @@
 import { handleDocker } from './docker.js';
+import { handleFish } from './fish.js';
 import { handleGithub } from './github.js';
 import { handleTelegram } from './telegram.js';
 
@@ -17,5 +18,9 @@ export const SERVICES = {
   github: {
     envVar: 'GITHUB_HOSTS',
     handler: handleGithub,
+  },
+  fish: {
+    envVar: 'FISH_HOSTS',
+    handler: handleFish,
   },
 };
